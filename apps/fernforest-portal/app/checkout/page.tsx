@@ -24,6 +24,28 @@ function validate(form: OrderFormData): FieldError {
   return errors;
 }
 
+/** Shown in the new tab while the order saves, instead of a blank page. */
+function showPreparingMessage(tab: Window | null) {
+  if (!tab) return;
+  try {
+    tab.document.title = "Preparing your order…";
+    tab.document.body.innerHTML = `
+      <style>
+        @keyframes spin { to { transform: rotate(360deg); } }
+        body { margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+               align-items: center; justify-content: center; gap: 16px;
+               font-family: system-ui, sans-serif; color: #2D5016; background: #FAF7F0; }
+        .spinner { width: 36px; height: 36px; border-radius: 50%;
+                   border: 3px solid #25D366; border-top-color: transparent;
+                   animation: spin 0.8s linear infinite; }
+      </style>
+      <div class="spinner"></div>
+      <p>Preparing your order… WhatsApp will open in a moment.</p>`;
+  } catch {
+    // Not fatal: the tab still goes to WhatsApp once the order is saved.
+  }
+}
+
 export default function CheckoutPage() {
   const { items, getTotalPrice, clearCart, hasHydrated } = useCartStore();
   const total = getTotalPrice();
@@ -105,6 +127,7 @@ export default function CheckoutPage() {
     // Open the tab during the click so popup blockers allow it; it is pointed
     // at WhatsApp once the order save finishes.
     const whatsappTab = window.open("", "_blank");
+    showPreparingMessage(whatsappTab);
 
     try {
       // Save the order to the database (/api/orders)
@@ -200,7 +223,9 @@ export default function CheckoutPage() {
 
         <div className="grid lg:grid-cols-5 gap-10">
           {/* Form — left */}
-          <form onSubmit={handleSubmit} className="lg:col-span-3 space-y-6">
+          <form onSubmit={handleSubmit} className="lg:col-span-3" aria-busy={isSubmitting}>
+            {/* Locks every field and the button while the order is saving. */}
+            <fieldset disabled={isSubmitting} className="space-y-6 min-w-0">
             <div className="bg-white rounded-2xl p-6 border border-gray-100 space-y-5">
               <h2 className="font-serif text-xl text-forest flex items-center gap-2">
                 <User className="h-5 w-5 text-sage" /> Your Details
@@ -379,14 +404,24 @@ export default function CheckoutPage() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full flex items-center justify-center gap-3 bg-[#25D366] text-white rounded-2xl py-4 font-bold text-base hover:bg-[#1ebe5a] active:scale-95 transition-all disabled:opacity-70"
+              className="w-full flex items-center justify-center gap-3 bg-[#25D366] text-white rounded-2xl py-4 font-bold text-base hover:bg-[#1ebe5a] active:scale-95 transition-all disabled:opacity-80 disabled:cursor-wait disabled:active:scale-100"
             >
+              {isSubmitting ? (
+                <span
+                  className="h-5 w-5 rounded-full border-2 border-white border-t-transparent animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
               <svg className="h-5 w-5 fill-white" viewBox="0 0 24 24">
                 <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z" />
                 <path d="M11.999 2C6.477 2 2 6.477 2 12c0 1.89.525 3.66 1.438 5.168L2.007 22l4.932-1.409C8.341 21.476 10.13 22 11.999 22 17.522 22 22 17.523 22 12S17.522 2 11.999 2zm0 18c-1.71 0-3.305-.48-4.663-1.31l-.334-.198-3.464.99.944-3.558-.217-.347A8 8 0 0 1 4 12c0-4.418 3.582-8 8-8s8 3.582 8 8-3.582 8-8 8z" />
               </svg>
-              {isSubmitting ? "Saving Order..." : "Place Order via WhatsApp"}
+              )}
+              <span aria-live="polite">
+                {isSubmitting ? "Placing your order…" : "Place Order via WhatsApp"}
+              </span>
             </button>
+            </fieldset>
           </form>
 
           {/* Order summary — right */}

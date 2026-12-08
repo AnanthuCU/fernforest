@@ -135,6 +135,98 @@ try {
     CREATE INDEX IF NOT EXISTS orders_user_id_idx ON orders(user_id);
   `);
 
+  // Grow planner (admin). Crops carry the defaults; each plan line copies them
+  // when it is created, so editing a crop later doesn't move existing plans.
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS grow_crops (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      grow_days INTEGER NOT NULL CHECK (grow_days BETWEEN 1 AND 90),
+      soak_hours INTEGER NOT NULL DEFAULT 0 CHECK (soak_hours BETWEEN 0 AND 48),
+      seed_grams_per_tray NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (seed_grams_per_tray >= 0),
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS grow_plans (
+      id SERIAL PRIMARY KEY,
+      market_date DATE NOT NULL,
+      notes TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS grow_plans_market_date_idx ON grow_plans(market_date);
+
+    CREATE TABLE IF NOT EXISTS grow_plan_items (
+      id SERIAL PRIMARY KEY,
+      plan_id INTEGER NOT NULL REFERENCES grow_plans(id) ON DELETE CASCADE,
+      crop_id INTEGER NOT NULL REFERENCES grow_crops(id),
+      trays INTEGER NOT NULL CHECK (trays > 0),
+      grow_days INTEGER NOT NULL,
+      soak_hours INTEGER NOT NULL DEFAULT 0,
+      seed_grams_per_tray NUMERIC(8,2) NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'planned'
+        CHECK (status IN ('planned', 'soaked', 'sown', 'harvested')),
+      yield_grams NUMERIC(10,2) CHECK (yield_grams >= 0),
+      updated_at TIMESTAMPTZ DEFAULT NOW(),
+      UNIQUE (plan_id, crop_id)
+    );
+  `);
+
+  // Seed in tablespoons (measured separately from grams: density differs per
+  // crop) and watering. Waterings per day depend on conditions, so each crop
+  // has a count for cool/humid, normal and hot/dry weather. 0 = not set yet.
+  await client.query(`
+    ALTER TABLE grow_crops
+      ADD COLUMN IF NOT EXISTS seed_tbsp_per_tray NUMERIC(6,2) NOT NULL DEFAULT 0 CHECK (seed_tbsp_per_tray >= 0),
+      ADD COLUMN IF NOT EXISTS waterings_cool SMALLINT NOT NULL DEFAULT 1 CHECK (waterings_cool BETWEEN 0 AND 6),
+      ADD COLUMN IF NOT EXISTS waterings_normal SMALLINT NOT NULL DEFAULT 2 CHECK (waterings_normal BETWEEN 0 AND 6),
+      ADD COLUMN IF NOT EXISTS waterings_hot SMALLINT NOT NULL DEFAULT 3 CHECK (waterings_hot BETWEEN 0 AND 6);
+
+    -- Plan lines keep their own copy of the seed amount, like grams.
+    ALTER TABLE grow_plan_items
+      ADD COLUMN IF NOT EXISTS seed_tbsp_per_tray NUMERIC(6,2) NOT NULL DEFAULT 0;
+  `);
+
+  // Water per tray depends on the weather too (e.g. 1x 350 ml when cool,
+  // 3x 150 ml when hot), so each condition gets its own amount. The earlier
+  // single amount, if any, is copied into all three and then removed.
+  await client.query(`
+    ALTER TABLE grow_crops
+      ADD COLUMN IF NOT EXISTS water_ml_cool INTEGER NOT NULL DEFAULT 0 CHECK (water_ml_cool >= 0),
+      ADD COLUMN IF NOT EXISTS water_ml_normal INTEGER NOT NULL DEFAULT 0 CHECK (water_ml_normal >= 0),
+      ADD COLUMN IF NOT EXISTS water_ml_hot INTEGER NOT NULL DEFAULT 0 CHECK (water_ml_hot >= 0);
+
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_name = 'grow_crops' AND column_name = 'water_ml_per_tray') THEN
+        UPDATE grow_crops
+          SET water_ml_cool = water_ml_per_tray,
+              water_ml_normal = water_ml_per_tray,
+              water_ml_hot = water_ml_per_tray
+          WHERE water_ml_per_tray > 0;
+        ALTER TABLE grow_crops DROP COLUMN water_ml_per_tray;
+      END IF;
+    END $$;
+  `);
+
+  // Starting values for the shop's varieties (10x20" trays). Edit them in
+  // admin to match your own setup; existing crops are never overwritten.
+  await client.query(`
+    INSERT INTO grow_crops (name, grow_days, soak_hours, seed_grams_per_tray) VALUES
+      ('White Radish', 8, 0, 25),
+      ('China Rose Radish', 8, 0, 25),
+      ('Purple Tsango Radish', 9, 0, 25),
+      ('Sunflower', 10, 8, 100),
+      ('Green Amaranthus', 12, 0, 10),
+      ('Red Garnet Amaranthus', 12, 0, 10),
+      ('Beetroot', 12, 8, 30),
+      ('Broccoli', 9, 0, 15),
+      ('Bok Choy', 10, 0, 12),
+      ('Basil', 18, 0, 8)
+    ON CONFLICT (name) DO NOTHING;
+  `);
+
   await client.query("COMMIT");
   console.log("Database migrations completed successfully!");
 } catch (error) {
