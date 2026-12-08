@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Sprout } from "lucide-react";
 import type { Lead, Order } from "@fernforest/shared-types";
 
 export default function AdminPage() {
@@ -34,12 +36,20 @@ export default function AdminPage() {
   return (
     <main className="min-h-screen bg-cream px-4 py-20 text-forest">
       <div className="mx-auto max-w-6xl space-y-10">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-sage">Admin</p>
-          <h1 className="mt-2 font-serif text-4xl">Lead and order dashboard</h1>
-          <p className="mt-3 max-w-2xl text-gray-600">
-            This simple dashboard shows the latest people who joined the list and the orders submitted through the storefront.
-          </p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-sage">Admin</p>
+            <h1 className="mt-2 font-serif text-4xl">Lead and order dashboard</h1>
+            <p className="mt-3 max-w-2xl text-gray-600">
+              This simple dashboard shows the latest people who joined the list and the orders submitted through the storefront.
+            </p>
+          </div>
+          <Link
+            href="/admin/grow"
+            className="inline-flex items-center gap-2 rounded-full bg-forest px-5 py-2.5 text-sm font-semibold text-white hover:bg-leaf transition-colors"
+          >
+            <Sprout className="h-4 w-4" /> Grow planner
+          </Link>
         </div>
 
         {loading ? (

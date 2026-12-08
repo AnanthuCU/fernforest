@@ -8,7 +8,7 @@ import type {
 } from "@fernforest/shared-types";
 
 // Calls this app's own API routes (app/api/*), so no base URL is needed.
-async function requestJson(method: string, url: string, body?: unknown) {
+export async function requestJson(method: string, url: string, body?: unknown) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
 

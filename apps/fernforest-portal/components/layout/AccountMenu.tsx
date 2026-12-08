@@ -7,13 +7,42 @@ import { LogOut, MapPin, Package, User } from "lucide-react";
 import { signOut, useSession } from "@/lib/auth-client";
 import { Avatar } from "@/components/account/Avatar";
 
+// Remembers whether this browser was signed in last time, so guests see the
+// Sign in link at once instead of waiting for the session request.
+const SIGNED_IN_HINT = "fernforest-signed-in";
+
+function readSignedInHint(): boolean {
+  try {
+    return localStorage.getItem(SIGNED_IN_HINT) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSignedInHint(signedIn: boolean) {
+  try {
+    if (signedIn) localStorage.setItem(SIGNED_IN_HINT, "1");
+    else localStorage.removeItem(SIGNED_IN_HINT);
+  } catch {
+    // Storage blocked (private mode etc.); the hint is only a speed-up.
+  }
+}
+
 /** Sign-in link when signed out; avatar with a small menu when signed in. */
 export function AccountMenu() {
   const { data: session, isPending } = useSession();
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  // null until mounted: the server HTML always shows the placeholder.
+  const [wasSignedIn, setWasSignedIn] = useState<boolean | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => setWasSignedIn(readSignedInHint()), []);
+
+  useEffect(() => {
+    if (!isPending) writeSignedInHint(Boolean(session));
+  }, [isPending, session]);
 
   useEffect(() => {
     if (!open) return;
@@ -32,7 +61,7 @@ export function AccountMenu() {
 
   useEffect(() => setOpen(false), [pathname]);
 
-  if (isPending) {
+  if (isPending && wasSignedIn !== false) {
     return <span className="h-9 w-9 rounded-full bg-parchment animate-pulse" aria-hidden="true" />;
   }
 
