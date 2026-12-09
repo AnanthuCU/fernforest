@@ -103,7 +103,7 @@ export function parsePlan(body: Record<string, unknown>): NewGrowPlan {
   return {
     marketDate: marketDate(body.marketDate),
     notes: notes(body.notes) ?? undefined,
-    items: [...traysByCrop].map(([cropId, count]) => ({ cropId, trays: Math.min(count, GROW_LIMITS.trays) })),
+    items: Array.from(traysByCrop, ([cropId, count]) => ({ cropId, trays: Math.min(count, GROW_LIMITS.trays) })),
   };
 }
 
