@@ -157,7 +157,7 @@ function attachItems(
 ): GrowPlan[] {
   const byId = new Map<number, GrowPlan>(plans.map((plan) => [plan.id, { ...plan, items: [] }]));
   for (const item of items) byId.get(item.planId)?.items.push(item);
-  return [...byId.values()];
+  return Array.from(byId.values());
 }
 
 export async function createPlan(plan: NewGrowPlan): Promise<GrowPlan> {
