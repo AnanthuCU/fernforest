@@ -210,6 +210,50 @@ try {
     END $$;
   `);
 
+  // Real-life dates and harvests:
+  // - sow_date: the day a line was actually sown, when it differs from the plan.
+  // - "harvesting": a tray is being picked over several days (some crops are
+  //   kept for weeks after market day); "harvested" means the tray is cleared.
+  // - grow_harvests: each picking from a line. grow_packs: boxes packed on a
+  //   day ("12 x Mix box"); its pickings say which trays it came from.
+  // The old single yield number becomes one picking on market day. The column
+  // stays (emptied) so the previous app version keeps working during deploy.
+  await client.query(`
+    ALTER TABLE grow_plan_items ADD COLUMN IF NOT EXISTS sow_date DATE;
+
+    ALTER TABLE grow_plan_items DROP CONSTRAINT IF EXISTS grow_plan_items_status_check;
+    ALTER TABLE grow_plan_items ADD CONSTRAINT grow_plan_items_status_check
+      CHECK (status IN ('planned', 'soaked', 'sown', 'harvesting', 'harvested'));
+
+    CREATE TABLE IF NOT EXISTS grow_packs (
+      id SERIAL PRIMARY KEY,
+      packed_on DATE NOT NULL,
+      label TEXT NOT NULL,
+      boxes INTEGER NOT NULL CHECK (boxes > 0),
+      grams_per_box NUMERIC(8,2) CHECK (grams_per_box > 0),
+      notes TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS grow_packs_packed_on_idx ON grow_packs(packed_on);
+
+    CREATE TABLE IF NOT EXISTS grow_harvests (
+      id SERIAL PRIMARY KEY,
+      item_id INTEGER NOT NULL REFERENCES grow_plan_items(id) ON DELETE CASCADE,
+      pack_id INTEGER REFERENCES grow_packs(id) ON DELETE CASCADE,
+      harvested_on DATE NOT NULL,
+      grams NUMERIC(10,2) CHECK (grams > 0),
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS grow_harvests_item_idx ON grow_harvests(item_id);
+    CREATE INDEX IF NOT EXISTS grow_harvests_pack_idx ON grow_harvests(pack_id);
+
+    INSERT INTO grow_harvests (item_id, harvested_on, grams)
+      SELECT i.id, p.market_date, i.yield_grams
+      FROM grow_plan_items i JOIN grow_plans p ON p.id = i.plan_id
+      WHERE i.yield_grams > 0;
+    UPDATE grow_plan_items SET yield_grams = NULL WHERE yield_grams IS NOT NULL;
+  `);
+
   // Starting values for the shop's varieties (10x20" trays). Edit them in
   // admin to match your own setup; existing crops are never overwritten.
   await client.query(`

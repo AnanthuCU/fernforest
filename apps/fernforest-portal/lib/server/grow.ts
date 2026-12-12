@@ -1,9 +1,13 @@
 import type {
   GrowCrop,
+  GrowHarvest,
   GrowItemUpdate,
+  GrowPack,
   GrowPlan,
   GrowPlanItem,
   NewGrowCrop,
+  NewGrowHarvest,
+  NewGrowPack,
   NewGrowPlan,
 } from "@fernforest/shared-types";
 import type { PoolClient } from "pg";
@@ -30,8 +34,18 @@ const ITEM_COLUMNS = `
   i.seed_grams_per_tray::float8 AS "seedGramsPerTray",
   i.seed_tbsp_per_tray::float8 AS "seedTbspPerTray",
   ${WATERING_COLUMNS("c")},
-  (p.market_date - i.grow_days)::text AS "sowDate",
-  i.status, i.yield_grams::float8 AS "yieldGrams"`;
+  (p.market_date - i.grow_days)::text AS "plannedSowDate",
+  COALESCE(i.sow_date, p.market_date - i.grow_days)::text AS "sowDate",
+  (i.sow_date IS NOT NULL) AS "sowDateSet",
+  (COALESCE(i.sow_date, p.market_date - i.grow_days) + i.grow_days)::text AS "readyDate",
+  i.status`;
+
+const ITEM_FROM = `
+  FROM grow_plan_items i
+  JOIN grow_plans p ON p.id = i.plan_id
+  JOIN grow_crops c ON c.id = i.crop_id`;
+
+type Db = Pick<PoolClient, "query">;
 
 // ── Crops ─────────────────────────────────────────────────────────────
 
@@ -120,35 +134,48 @@ export async function listPlans(): Promise<GrowPlan[]> {
      FROM grow_plans ORDER BY market_date, id`
   );
   if (plans.length === 0) return [];
-
-  const { rows: items } = await pool.query(
-    `SELECT ${ITEM_COLUMNS}
-     FROM grow_plan_items i
-     JOIN grow_plans p ON p.id = i.plan_id
-     JOIN grow_crops c ON c.id = i.crop_id
-     ORDER BY "sowDate", c.name`
-  );
-  return attachItems(plans, items);
+  return attachItems(plans, await loadItems(pool, "", []));
 }
 
-export async function getPlan(id: number, client?: PoolClient): Promise<GrowPlan | null> {
+export async function getPlan(id: number, client?: Db): Promise<GrowPlan | null> {
   const db = client ?? getPool();
   const { rows: plans } = await db.query(
     `SELECT id, market_date::text AS "marketDate", notes FROM grow_plans WHERE id = $1`,
     [id]
   );
   if (plans.length === 0) return null;
+  return attachItems(plans, await loadItems(db, "WHERE i.plan_id = $1", [id]))[0];
+}
 
+/** Plan lines with their pickings (oldest first). */
+async function loadItems(db: Db, where: string, params: unknown[]): Promise<GrowPlanItem[]> {
   const { rows: items } = await db.query(
-    `SELECT ${ITEM_COLUMNS}
-     FROM grow_plan_items i
-     JOIN grow_plans p ON p.id = i.plan_id
-     JOIN grow_crops c ON c.id = i.crop_id
-     WHERE i.plan_id = $1
-     ORDER BY "sowDate", c.name`,
-    [id]
+    `SELECT ${ITEM_COLUMNS} ${ITEM_FROM} ${where} ORDER BY "sowDate", c.name`,
+    params
   );
-  return attachItems(plans, items)[0];
+  if (items.length === 0) return [];
+
+  const { rows: harvests } = await db.query(
+    `SELECT h.id, h.item_id AS "itemId", h.harvested_on::text AS "harvestedOn",
+            h.grams::float8 AS grams, h.pack_id AS "packId",
+            CASE WHEN k.id IS NULL THEN NULL ELSE k.boxes || ' × ' || k.label END AS "packLabel"
+     FROM grow_harvests h
+     LEFT JOIN grow_packs k ON k.id = h.pack_id
+     WHERE h.item_id = ANY($1::int[])
+     ORDER BY h.harvested_on, h.id`,
+    [items.map((item: GrowPlanItem) => item.id)]
+  );
+
+  const byItem = new Map<number, GrowPlanItem>(
+    items.map((item: GrowPlanItem) => [item.id, { ...item, harvests: [], harvestedGrams: 0 }])
+  );
+  for (const harvest of harvests as GrowHarvest[]) {
+    const item = byItem.get(harvest.itemId);
+    if (!item) continue;
+    item.harvests.push(harvest);
+    item.harvestedGrams = Math.round((item.harvestedGrams + (harvest.grams ?? 0)) * 100) / 100;
+  }
+  return Array.from(byItem.values());
 }
 
 function attachItems(
@@ -222,7 +249,7 @@ export async function updateItem(id: number, update: GrowItemUpdate): Promise<Gr
   const columns: Record<string, unknown> = {
     trays: update.trays,
     status: update.status,
-    yield_grams: update.yieldGrams,
+    sow_date: update.sowDate,
   };
   const entries = Object.entries(columns).filter(([, value]) => value !== undefined);
   const sets = [...entries.map(([column], index) => `${column} = $${index + 2}`), "updated_at = NOW()"];
@@ -240,6 +267,113 @@ export async function deleteItem(id: number): Promise<GrowPlan | null> {
     [id]
   );
   return rows[0] ? getPlan(rows[0].planId) : null;
+}
+
+// ── Pickings ──────────────────────────────────────────────────────────
+
+/** Picking from a tray means it's ready: lines not yet harvesting become "harvesting". */
+async function markHarvesting(db: Db, itemIds: number[]) {
+  await db.query(
+    `UPDATE grow_plan_items SET status = 'harvesting', updated_at = NOW()
+     WHERE id = ANY($1::int[]) AND status IN ('planned', 'soaked', 'sown')`,
+    [itemIds]
+  );
+}
+
+export async function addHarvest(itemId: number, harvest: NewGrowHarvest): Promise<GrowPlan | null> {
+  return inTransaction(async (client) => {
+    const { rows } = await client.query(`SELECT plan_id AS "planId" FROM grow_plan_items WHERE id = $1`, [itemId]);
+    if (!rows[0]) return null;
+    await client.query(
+      `INSERT INTO grow_harvests (item_id, harvested_on, grams) VALUES ($1, $2, $3)`,
+      [itemId, harvest.harvestedOn, harvest.grams]
+    );
+    await markHarvesting(client, [itemId]);
+    return getPlan(rows[0].planId, client);
+  });
+}
+
+/** Removes a single picking. Pickings that belong to a packing record go with that record. */
+export async function deleteHarvest(id: number): Promise<GrowPlan | null> {
+  const { rows } = await getPool().query(
+    `SELECT h.pack_id AS "packId", i.plan_id AS "planId"
+     FROM grow_harvests h JOIN grow_plan_items i ON i.id = h.item_id WHERE h.id = $1`,
+    [id]
+  );
+  if (!rows[0]) return null;
+  if (rows[0].packId) {
+    throw new GrowInputError("This picking is part of a packing record. Delete it from the packing log instead.");
+  }
+  await getPool().query(`DELETE FROM grow_harvests WHERE id = $1`, [id]);
+  return getPlan(rows[0].planId);
+}
+
+// ── Packing log ───────────────────────────────────────────────────────
+
+const PACK_LIMIT = 200;
+
+export async function listPacks(): Promise<GrowPack[]> {
+  const pool = getPool();
+  const { rows: packs } = await pool.query(
+    `SELECT id, packed_on::text AS "packedOn", label, boxes,
+            grams_per_box::float8 AS "gramsPerBox", notes
+     FROM grow_packs ORDER BY packed_on DESC, id DESC LIMIT ${PACK_LIMIT}`
+  );
+  return attachSources(pool, packs);
+}
+
+async function getPack(db: Db, id: number): Promise<GrowPack | null> {
+  const { rows } = await db.query(
+    `SELECT id, packed_on::text AS "packedOn", label, boxes,
+            grams_per_box::float8 AS "gramsPerBox", notes
+     FROM grow_packs WHERE id = $1`,
+    [id]
+  );
+  return (await attachSources(db, rows))[0] ?? null;
+}
+
+async function attachSources(db: Db, packs: Omit<GrowPack, "sources">[]): Promise<GrowPack[]> {
+  if (packs.length === 0) return [];
+  const { rows: sources } = await db.query(
+    `SELECT h.pack_id AS "packId", h.id AS "harvestId", h.item_id AS "itemId", c.name AS "cropName",
+            p.market_date::text AS "marketDate", h.grams::float8 AS grams
+     FROM grow_harvests h
+     JOIN grow_plan_items i ON i.id = h.item_id
+     JOIN grow_plans p ON p.id = i.plan_id
+     JOIN grow_crops c ON c.id = i.crop_id
+     WHERE h.pack_id = ANY($1::int[])
+     ORDER BY c.name, h.id`,
+    [packs.map((pack) => pack.id)]
+  );
+  const byId = new Map<number, GrowPack>(packs.map((pack) => [pack.id, { ...pack, sources: [] }]));
+  for (const { packId, ...source } of sources) byId.get(packId)?.sources.push(source);
+  return Array.from(byId.values());
+}
+
+export async function createPack(pack: NewGrowPack): Promise<GrowPack> {
+  return inTransaction(async (client) => {
+    const { rows } = await client.query(
+      `INSERT INTO grow_packs (packed_on, label, boxes, grams_per_box, notes)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [pack.packedOn, pack.label, pack.boxes, pack.gramsPerBox ?? null, pack.notes || null]
+    );
+    const packId: number = rows[0].id;
+    for (const source of pack.sources) {
+      const { rowCount } = await client.query(
+        `INSERT INTO grow_harvests (item_id, pack_id, harvested_on, grams)
+         SELECT id, $2, $3, $4 FROM grow_plan_items WHERE id = $1`,
+        [source.itemId, packId, pack.packedOn, source.grams]
+      );
+      if (!rowCount) throw new GrowInputError("One of the trays no longer exists. Reload and try again.");
+    }
+    await markHarvesting(client, pack.sources.map((source) => source.itemId));
+    return (await getPack(client, packId))!;
+  });
+}
+
+export async function deletePack(id: number): Promise<boolean> {
+  const { rowCount } = await getPool().query(`DELETE FROM grow_packs WHERE id = $1`, [id]);
+  return Boolean(rowCount);
 }
 
 async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
