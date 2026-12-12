@@ -2,17 +2,19 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { GrowCrop, GrowPlan, GrowStatus } from "@fernforest/shared-types";
+import type { GrowCrop, GrowItemUpdate, GrowPack, GrowPlan } from "@fernforest/shared-types";
 import { ArrowLeft, Plus, Sprout } from "lucide-react";
 import toast from "react-hot-toast";
-import { editPlanItem, fetchCrops, fetchPlans } from "@/lib/growApi";
+import { editPlanItem, fetchCrops, fetchPacks, fetchPlans } from "@/lib/growApi";
 import { todayIso } from "@/lib/grow";
 import { cn } from "@/lib/utils";
 import { CropSettings } from "./CropSettings";
-import { buttonClass } from "./fields";
+import { buttonClass, errorMessage } from "./fields";
+import { PackingLog } from "./PackingLog";
 import { PlanCard } from "./PlanCard";
 import { PlanForm } from "./PlanForm";
 import { SowSchedule } from "./SowSchedule";
+import { TraysOnHand } from "./TraysOnHand";
 
 const byMarketDate = (a: GrowPlan, b: GrowPlan) => a.marketDate.localeCompare(b.marketDate) || a.id - b.id;
 const byName = (a: GrowCrop, b: GrowCrop) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name);
@@ -22,6 +24,7 @@ export function GrowPlanner() {
   const [today, setToday] = useState<string | null>(null);
   const [crops, setCrops] = useState<GrowCrop[] | null>(null);
   const [plans, setPlans] = useState<GrowPlan[] | null>(null);
+  const [packs, setPacks] = useState<GrowPack[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [tab, setTab] = useState<"upcoming" | "past">("upcoming");
@@ -29,10 +32,11 @@ export function GrowPlanner() {
 
   const load = () => {
     setLoadError(null);
-    Promise.all([fetchCrops(), fetchPlans()])
-      .then(([cropList, planList]) => {
+    Promise.all([fetchCrops(), fetchPlans(), fetchPacks()])
+      .then(([cropList, planList, packList]) => {
         setCrops(cropList);
         setPlans(planList);
+        setPacks(packList);
       })
       .catch((error) => setLoadError(error instanceof Error ? error.message : "Could not load the grow planner"));
   };
@@ -56,20 +60,29 @@ export function GrowPlanner() {
     );
   };
 
-  const advance = async (itemId: number, status: GrowStatus) => {
+  const advance = async (itemId: number, update: GrowItemUpdate) => {
     setBusyItemId(itemId);
     try {
-      replacePlan(await editPlanItem(itemId, { status }));
+      replacePlan(await editPlanItem(itemId, update));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not update the status");
+      toast.error(errorMessage(error, "Could not update the status"));
     } finally {
       setBusyItemId(null);
     }
   };
 
+  // Packing adds or removes pickings on trays, so fetch the plans again to show them.
+  const refreshPlans = () =>
+    fetchPlans()
+      .then(setPlans)
+      .catch(() => toast.error("Saved, but couldn't refresh the trays. Reload the page to see the new totals."));
+
   const loading = !today || (!crops && !loadError);
-  const upcoming = today && plans ? plans.filter((p) => p.marketDate >= today) : [];
-  const past = today && plans ? plans.filter((p) => p.marketDate < today).reverse() : [];
+  // A plan stays current after market day while any of its trays are still growing or being picked.
+  const isCurrent = (plan: GrowPlan) =>
+    plan.marketDate >= today! || plan.items.some((item) => item.status === "sown" || item.status === "harvesting");
+  const upcoming = today && plans ? plans.filter(isCurrent) : [];
+  const past = today && plans ? plans.filter((plan) => !isCurrent(plan)).reverse() : [];
   const shown = tab === "upcoming" ? upcoming : past;
 
   return (
@@ -103,7 +116,7 @@ export function GrowPlanner() {
               Try again
             </button>
           </div>
-        ) : loading || !crops || !plans || !today ? (
+        ) : loading || !crops || !plans || !packs || !today ? (
           <div className="flex items-center gap-3 text-gray-600" aria-busy="true">
             <span className="h-5 w-5 animate-spin rounded-full border-2 border-sage border-t-transparent" />
             Loading grow plans…
@@ -125,6 +138,30 @@ export function GrowPlanner() {
 
             <SowSchedule plans={plans} today={today} onAdvance={advance} busyItemId={busyItemId} />
 
+            <TraysOnHand
+              plans={plans}
+              today={today}
+              busyItemId={busyItemId}
+              onChange={replacePlan}
+              onAdvance={advance}
+            />
+
+            <PackingLog
+              plans={plans}
+              packs={packs}
+              today={today}
+              onSaved={(pack) => {
+                setPacks((prev) =>
+                  [pack, ...(prev ?? [])].sort((a, b) => b.packedOn.localeCompare(a.packedOn) || b.id - a.id)
+                );
+                refreshPlans();
+              }}
+              onDeleted={(packId) => {
+                setPacks((prev) => (prev ?? []).filter((pack) => pack.id !== packId));
+                refreshPlans();
+              }}
+            />
+
             <section className="space-y-4">
               <div className="flex gap-2" role="tablist">
                 {(["upcoming", "past"] as const).map((key) => (
@@ -139,7 +176,7 @@ export function GrowPlanner() {
                       tab === key ? "bg-forest text-white" : "bg-white text-forest hover:bg-parchment"
                     )}
                   >
-                    {key === "upcoming" ? "Upcoming markets" : "Past markets"} (
+                    {key === "upcoming" ? "Current plans" : "Past plans"} (
                     {key === "upcoming" ? upcoming.length : past.length})
                   </button>
                 ))}
@@ -147,7 +184,7 @@ export function GrowPlanner() {
 
               {shown.length === 0 ? (
                 <p className="rounded-3xl border border-dashed border-parchment bg-white p-8 text-center text-gray-500">
-                  {tab === "upcoming" ? "No upcoming markets planned. Click “New plan” to add one." : "No past markets yet."}
+                  {tab === "upcoming" ? "No current plans. Click “New plan” to add one." : "No past plans yet."}
                 </p>
               ) : (
                 shown.map((plan) => (

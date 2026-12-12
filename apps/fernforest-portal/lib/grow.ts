@@ -4,13 +4,14 @@ import type { GrowStatus, Watering } from "@fernforest/shared-types";
 // Dates are "YYYY-MM-DD" strings and the arithmetic is done in UTC, so a
 // date never shifts by a day because of the browser's or server's time zone.
 
-export const GROW_STATUSES: readonly GrowStatus[] = ["planned", "soaked", "sown", "harvested"];
+export const GROW_STATUSES: readonly GrowStatus[] = ["planned", "soaked", "sown", "harvesting", "harvested"];
 
 export const STATUS_LABELS: Record<GrowStatus, string> = {
   planned: "Planned",
   soaked: "Soaked",
   sown: "Sown",
-  harvested: "Harvested",
+  harvesting: "Harvesting",
+  harvested: "Cleared",
 };
 
 export const GROW_LIMITS = {
@@ -25,6 +26,10 @@ export const GROW_LIMITS = {
   trays: 1000,
   yieldGrams: 1_000_000,
   linesPerPlan: 50,
+  packLabel: 60,
+  boxes: 10_000,
+  gramsPerBox: 5000,
+  sourcesPerPack: 20,
 } as const;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -102,6 +107,11 @@ export function describeWatering(w: Watering): string {
     w[ml] > 0 ? `${short} ${w[times]}×${w[ml]} ml` : `${short} ${w[times]}×`
   );
   return `Water per tray: ${parts.join(" · ")}`;
+}
+
+/** Trays still in the grow room to pick from: sown and ready, or being picked. */
+export function isOnHand(item: { status: GrowStatus; readyDate: string }, today: string): boolean {
+  return item.status === "harvesting" || (item.status === "sown" && item.readyDate <= today);
 }
 
 export function formatGrams(grams: number): string {

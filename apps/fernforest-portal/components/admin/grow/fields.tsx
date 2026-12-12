@@ -85,3 +85,50 @@ export function NumberCell({
     />
   );
 }
+
+/** A date box that saves when you leave it or press Enter, and only if the date changed. */
+export function DateCell({
+  value,
+  onSave,
+  disabled,
+  label,
+  className,
+}: {
+  value: string;
+  onSave: (value: string) => Promise<void> | void;
+  disabled?: boolean;
+  label: string;
+  className?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+
+  useEffect(() => setDraft(value), [value]);
+
+  const commit = async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(draft)) return setDraft(value);
+    if (draft !== value) await onSave(draft);
+  };
+
+  return (
+    <input
+      type="date"
+      aria-label={label}
+      value={draft}
+      disabled={disabled}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") {
+          setDraft(value);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      className={cn(inputClass, "py-1.5", className)}
+    />
+  );
+}
+
+export function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}

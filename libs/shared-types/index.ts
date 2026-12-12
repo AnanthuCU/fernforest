@@ -106,7 +106,25 @@ export interface GrowCrop extends NewGrowCrop {
   active: boolean;
 }
 
-export type GrowStatus = "planned" | "soaked" | "sown" | "harvested";
+/** "harvesting": ready and being picked over several days. "harvested": tray cleared. */
+export type GrowStatus = "planned" | "soaked" | "sown" | "harvesting" | "harvested";
+
+/** One picking from a plan line, either on its own or as part of packing boxes. */
+export interface GrowHarvest {
+  id: number;
+  itemId: number;
+  harvestedOn: string;
+  /** null when only "took some for boxes" was recorded, without weighing. */
+  grams: number | null;
+  packId: number | null;
+  /** e.g. "12 × Mix box" when the picking went into a packing record. */
+  packLabel: string | null;
+}
+
+export interface NewGrowHarvest {
+  harvestedOn: string;
+  grams: number;
+}
 
 export interface GrowPlanItem extends Watering {
   id: number;
@@ -121,9 +139,17 @@ export interface GrowPlanItem extends Watering {
   seedTbspPerTray: number;
   // Watering comes from the crop's current settings (it's care guidance, not a date).
   /** marketDate minus growDays. */
+  plannedSowDate: string;
+  /** The day it was (or will be) sown: your own date if set, otherwise the planned one. */
   sowDate: string;
+  /** True when sowDate is your own date rather than the planned one. */
+  sowDateSet: boolean;
+  /** sowDate plus growDays. */
+  readyDate: string;
   status: GrowStatus;
-  yieldGrams: number | null;
+  /** All pickings added up. */
+  harvestedGrams: number;
+  harvests: GrowHarvest[];
 }
 
 export interface GrowPlan {
@@ -142,5 +168,32 @@ export interface NewGrowPlan {
 export interface GrowItemUpdate {
   trays?: number;
   status?: GrowStatus;
-  yieldGrams?: number | null;
+  /** Your own sow date; null goes back to the planned one. */
+  sowDate?: string | null;
+}
+
+/** A batch of boxes packed on one day, e.g. 12 × "Mix box", and the trays it came from. */
+export interface GrowPack {
+  id: number;
+  packedOn: string;
+  label: string;
+  boxes: number;
+  gramsPerBox: number | null;
+  notes: string | null;
+  sources: {
+    harvestId: number;
+    itemId: number;
+    cropName: string;
+    marketDate: string;
+    grams: number | null;
+  }[];
+}
+
+export interface NewGrowPack {
+  packedOn: string;
+  label: string;
+  boxes: number;
+  gramsPerBox?: number | null;
+  notes?: string | null;
+  sources: { itemId: number; grams: number | null }[];
 }

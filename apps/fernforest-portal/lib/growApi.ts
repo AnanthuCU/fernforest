@@ -1,8 +1,11 @@
 import type {
   GrowCrop,
   GrowItemUpdate,
+  GrowPack,
   GrowPlan,
   NewGrowCrop,
+  NewGrowHarvest,
+  NewGrowPack,
   NewGrowPlan,
 } from "@fernforest/shared-types";
 import { requestJson } from "./api";
@@ -49,4 +52,24 @@ export async function editPlanItem(id: number, update: GrowItemUpdate): Promise<
 
 export async function removePlanItem(id: number): Promise<GrowPlan> {
   return (await requestJson("DELETE", `${BASE}/items/${id}`)).plan;
+}
+
+export async function addHarvest(itemId: number, harvest: NewGrowHarvest): Promise<GrowPlan> {
+  return (await requestJson("POST", `${BASE}/items/${itemId}/harvests`, harvest)).plan;
+}
+
+export async function removeHarvest(id: number): Promise<GrowPlan> {
+  return (await requestJson("DELETE", `${BASE}/harvests/${id}`)).plan;
+}
+
+export async function fetchPacks(): Promise<GrowPack[]> {
+  return (await requestJson("GET", `${BASE}/packs`)).packs;
+}
+
+export async function addPack(pack: NewGrowPack): Promise<GrowPack> {
+  return (await requestJson("POST", `${BASE}/packs`, pack)).pack;
+}
+
+export async function removePack(id: number): Promise<void> {
+  await requestJson("DELETE", `${BASE}/packs/${id}`);
 }

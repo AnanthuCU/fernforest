@@ -1,4 +1,11 @@
-import type { GrowItemUpdate, GrowStatus, NewGrowCrop, NewGrowPlan } from "@fernforest/shared-types";
+import type {
+  GrowItemUpdate,
+  GrowStatus,
+  NewGrowCrop,
+  NewGrowHarvest,
+  NewGrowPack,
+  NewGrowPlan,
+} from "@fernforest/shared-types";
 import { GROW_LIMITS, GROW_STATUSES, isIsoDate } from "@/lib/grow";
 import { jsonError } from "./accountInput";
 import { GrowInputError } from "./grow";
@@ -127,13 +134,64 @@ export function parseItemUpdate(body: Record<string, unknown>): GrowItemUpdate {
     if (!GROW_STATUSES.includes(body.status as GrowStatus)) throw new GrowInputError("Unknown status");
     update.status = body.status as GrowStatus;
   }
-  if (body.yieldGrams !== undefined) {
-    update.yieldGrams =
-      body.yieldGrams === null || body.yieldGrams === ""
-        ? null
-        : decimal(body.yieldGrams, "Harvest yield", GROW_LIMITS.yieldGrams);
+  if (body.sowDate !== undefined) {
+    update.sowDate = body.sowDate === null || body.sowDate === "" ? null : date(body.sowDate, "Choose a valid sow date");
   }
   return update;
+}
+
+function date(value: unknown, message: string): string {
+  if (!isIsoDate(value)) throw new GrowInputError(message);
+  return value;
+}
+
+/** Grams for a picking: required for a picking on its own, optional when packing boxes. */
+function grams(value: unknown, required: boolean): number | null {
+  if (value === null || value === undefined || value === "" || value === 0) {
+    if (required) throw new GrowInputError("Enter how many grams you picked");
+    return null;
+  }
+  const n = decimal(value, "Grams", GROW_LIMITS.yieldGrams);
+  return n > 0 ? n : null;
+}
+
+export function parseHarvest(body: Record<string, unknown>): NewGrowHarvest {
+  return {
+    harvestedOn: date(body.harvestedOn, "Choose the day you picked"),
+    grams: grams(body.grams, true)!,
+  };
+}
+
+export function parsePack(body: Record<string, unknown>): NewGrowPack {
+  const label = typeof body.label === "string" ? body.label.trim() : "";
+  if (!label) throw new GrowInputError("Say what you packed, e.g. “Mix box” or “Beetroot”");
+  if (label.length > GROW_LIMITS.packLabel) throw new GrowInputError("That name is too long");
+
+  const rawSources = body.sources ?? [];
+  if (!Array.isArray(rawSources)) throw new GrowInputError("Choose the trays you packed from");
+  if (rawSources.length > GROW_LIMITS.sourcesPerPack) throw new GrowInputError("Too many trays in one record");
+
+  // The same tray twice becomes one picking with the grams added up.
+  const byItem = new Map<number, number | null>();
+  for (const raw of rawSources as Record<string, unknown>[]) {
+    const itemId = parseId(String(raw?.itemId ?? ""));
+    if (!itemId) throw new GrowInputError("Choose a tray for every line");
+    const g = grams(raw.grams, false);
+    const previous = byItem.get(itemId);
+    byItem.set(itemId, previous === undefined ? g : g === null ? previous : (previous ?? 0) + g);
+  }
+
+  return {
+    packedOn: date(body.packedOn, "Choose the day you packed"),
+    label,
+    boxes: integer(body.boxes, "Boxes", 1, GROW_LIMITS.boxes),
+    gramsPerBox:
+      body.gramsPerBox === null || body.gramsPerBox === undefined || body.gramsPerBox === ""
+        ? null
+        : decimal(body.gramsPerBox, "Grams per box", GROW_LIMITS.gramsPerBox) || null,
+    notes: notes(body.notes),
+    sources: Array.from(byItem, ([itemId, g]) => ({ itemId, grams: g })),
+  };
 }
 
 /** Runs a route body; input errors become 400s, anything else a logged 500. */

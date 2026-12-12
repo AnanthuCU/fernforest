@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { GrowCrop, GrowPlan, GrowStatus } from "@fernforest/shared-types";
-import { AlertTriangle, CalendarDays, Droplets, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, ChevronDown, Droplets, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { addPlanItem, editPlan, editPlanItem, removePlan, removePlanItem } from "@/lib/growApi";
 import {
@@ -17,20 +17,18 @@ import {
   STATUS_LABELS,
 } from "@/lib/grow";
 import { cn } from "@/lib/utils";
-import { buttonClass, ghostButtonClass, inputClass, NumberCell } from "./fields";
+import { buttonClass, DateCell, errorMessage, ghostButtonClass, inputClass, NumberCell } from "./fields";
+import { HarvestPanel } from "./HarvestPanel";
 
 const STATUS_TONES: Record<GrowStatus, string> = {
   planned: "bg-gray-100 text-gray-700",
   soaked: "bg-sky-50 text-sky-700",
   sown: "bg-lime/25 text-leaf",
+  harvesting: "bg-gold/20 text-bark",
   harvested: "bg-forest text-white",
 };
 
-function errorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
-
-/** One market date: its crops, sow dates, statuses and harvest yields, all editable. */
+/** One market date: its crops, sow dates, statuses and pickings, all editable. */
 export function PlanCard({
   plan,
   crops,
@@ -50,6 +48,7 @@ export function PlanCard({
   const [draftNotes, setDraftNotes] = useState(plan.notes ?? "");
   const [newCropId, setNewCropId] = useState<number | "">("");
   const [newTrays, setNewTrays] = useState("1");
+  const [openItemId, setOpenItemId] = useState<number | null>(null);
 
   const currentYear = Number(today.slice(0, 4));
   const isPast = plan.marketDate < today;
@@ -108,7 +107,7 @@ export function PlanCard({
       trays: sum.trays + item.trays,
       seedGrams: sum.seedGrams + item.trays * item.seedGramsPerTray,
       seedTbsp: sum.seedTbsp + item.trays * item.seedTbspPerTray,
-      yield: sum.yield + (item.yieldGrams ?? 0),
+      yield: sum.yield + item.harvestedGrams,
     }),
     { trays: 0, seedGrams: 0, seedTbsp: 0, yield: 0 }
   );
@@ -198,31 +197,33 @@ export function PlanCard({
         <p className="mb-4 flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">
           <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <span>
-            Sow date has passed for {lateItems.map((item) => item.cropName).join(", ")}. Sow now and expect a smaller
-            harvest, or move the market date.
+            Sow date has passed for {lateItems.map((item) => item.cropName).join(", ")}. Already sown? Mark it sown
+            and set the day you sowed it. Not yet? Sow now and set today as the sow date.
           </span>
         </p>
       )}
 
       {/* Lines */}
       <div className="-mx-2 overflow-x-auto">
-        <table className="w-full min-w-[640px] text-sm">
+        <table className="w-full min-w-[720px] text-sm">
           <thead>
             <tr className="text-left text-xs uppercase tracking-wider text-gray-400">
               <th className="px-2 py-2 font-semibold">Crop</th>
               <th className="px-2 py-2 font-semibold">Trays</th>
-              <th className="px-2 py-2 font-semibold">Sow</th>
+              <th className="px-2 py-2 font-semibold">Sown / ready</th>
               <th className="px-2 py-2 font-semibold">Seed</th>
               <th className="px-2 py-2 font-semibold">Status</th>
-              <th className="px-2 py-2 font-semibold">Yield (g)</th>
+              <th className="px-2 py-2 font-semibold">Harvested</th>
               <th className="px-2 py-2" />
             </tr>
           </thead>
           <tbody className="divide-y divide-parchment">
             {plan.items.map((item) => {
               const late = item.status === "planned" && item.sowDate < today;
+              const open = openItemId === item.id;
               return (
-                <tr key={item.id} className="align-middle">
+                <Fragment key={item.id}>
+                <tr className="align-middle">
                   <td className="px-2 py-2">
                     <p className="font-semibold">{item.cropName}</p>
                     <p className="text-xs text-gray-400">
@@ -245,9 +246,31 @@ export function PlanCard({
                       }}
                     />
                   </td>
-                  <td className={cn("px-2 py-2 whitespace-nowrap", late && "font-semibold text-red-600")}>
-                    {formatDate(item.sowDate, currentYear)}
-                    <span className="block text-xs font-normal text-gray-400">{relativeDay(item.sowDate, today)}</span>
+                  <td className="px-2 py-2 whitespace-nowrap">
+                    <DateCell
+                      label={`Sow date of ${item.cropName}`}
+                      value={item.sowDate}
+                      disabled={busy}
+                      className={cn("w-36", late && "border-red-300 font-semibold text-red-600")}
+                      onSave={async (sowDate) => {
+                        await run(() => editPlanItem(item.id, { sowDate }), "Could not change the sow date");
+                      }}
+                    />
+                    <span className="mt-0.5 flex items-center gap-1 text-xs text-gray-400">
+                      {relativeDay(item.sowDate, today)} · ready {formatDate(item.readyDate, currentYear)}
+                      {item.sowDateSet && (
+                        <button
+                          type="button"
+                          title={`Back to the planned date (${formatDate(item.plannedSowDate, currentYear)})`}
+                          aria-label="Back to the planned sow date"
+                          disabled={busy}
+                          onClick={() => run(() => editPlanItem(item.id, { sowDate: null }), "Could not reset the sow date")}
+                          className="rounded-full p-0.5 hover:bg-cream hover:text-forest"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </button>
+                      )}
+                    </span>
                   </td>
                   <td className="px-2 py-2 whitespace-nowrap text-gray-600">
                     {formatSeed(item.trays, item.seedGramsPerTray, item.seedTbspPerTray) || "—"}
@@ -278,20 +301,22 @@ export function PlanCard({
                     </select>
                   </td>
                   <td className="px-2 py-2">
-                    <NumberCell
-                      label={`Harvested grams of ${item.cropName}`}
-                      value={item.yieldGrams}
-                      min={0}
-                      max={GROW_LIMITS.yieldGrams}
-                      step={0.1}
-                      allowEmpty
-                      placeholder="—"
-                      disabled={busy}
-                      className="w-24"
-                      onSave={async (yieldGrams) => {
-                        await run(() => editPlanItem(item.id, { yieldGrams }), "Could not save the yield");
-                      }}
-                    />
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => setOpenItemId(open ? null : item.id)}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-left hover:bg-cream"
+                    >
+                      <span>
+                        <span className="block font-semibold">
+                          {item.harvestedGrams > 0 ? formatGrams(item.harvestedGrams) : "—"}
+                        </span>
+                        <span className="block text-xs text-gray-400">
+                          {item.harvests.length} picking{item.harvests.length === 1 ? "" : "s"}
+                        </span>
+                      </span>
+                      <ChevronDown className={cn("h-4 w-4 text-gray-400 transition-transform", open && "rotate-180")} />
+                    </button>
                   </td>
                   <td className="px-2 py-2 text-right">
                     <button
@@ -299,7 +324,8 @@ export function PlanCard({
                       aria-label={`Remove ${item.cropName}`}
                       disabled={busy}
                       onClick={() => {
-                        if (window.confirm(`Remove ${item.cropName} from this plan?`)) {
+                        const extra = item.harvests.length > 0 ? " Its pickings will be deleted too." : "";
+                        if (window.confirm(`Remove ${item.cropName} from this plan?${extra}`)) {
                           run(() => removePlanItem(item.id), "Could not remove the crop");
                         }
                       }}
@@ -309,6 +335,14 @@ export function PlanCard({
                     </button>
                   </td>
                 </tr>
+                {open && (
+                  <tr>
+                    <td colSpan={7} className="px-2 pb-3">
+                      <HarvestPanel item={item} today={today} onChange={onChange} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
             {plan.items.length === 0 && (
@@ -361,7 +395,7 @@ export function PlanCard({
           {totals.yield > 0 && <> · <strong className="text-forest">{formatGrams(totals.yield)}</strong> harvested</>}
           {plan.items.length > 0 && (
             <span className="text-gray-400">
-              {" "}· {harvestedCount}/{plan.items.length} done
+              {" "}· {harvestedCount}/{plan.items.length} cleared
             </span>
           )}
         </p>

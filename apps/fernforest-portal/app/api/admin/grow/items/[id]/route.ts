@@ -4,7 +4,7 @@ import { jsonError, readJson } from "@/lib/server/accountInput";
 
 type Context = { params: { id: string } };
 
-// Admin only (middleware.ts). Change trays, status or harvest yield of one plan line.
+// Admin only (middleware.ts). Change trays, status or sow date of one plan line.
 // Both return the whole updated plan.
 export async function PATCH(request: Request, { params }: Context) {
   const id = parseId(params.id);
