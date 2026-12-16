@@ -52,6 +52,12 @@ export function daysBetween(from: string, to: string): number {
   return Math.round(ms / 86_400_000);
 }
 
+/** The Monday on or before `isoDate`. */
+export function startOfWeek(isoDate: string): string {
+  const weekday = new Date(`${isoDate}T00:00:00Z`).getUTCDay(); // 0 = Sunday
+  return addDays(isoDate, -((weekday + 6) % 7));
+}
+
 /** Today's date in the browser's own time zone, as "YYYY-MM-DD". */
 export function todayIso(): string {
   const now = new Date();
@@ -80,6 +86,17 @@ export function relativeDay(isoDate: string, today: string): string {
   if (diff === 1) return "tomorrow";
   if (diff === -1) return "yesterday";
   return diff > 0 ? `in ${diff} days` : `${-diff} days ago`;
+}
+
+/**
+ * How a chosen harvest date sits against the optimal one (sow date + grow days):
+ * "2 days early", "1 day late", or null when they're the same day.
+ */
+export function harvestOffset(harvestDate: string, readyDate: string): string | null {
+  const diff = daysBetween(readyDate, harvestDate);
+  if (diff === 0) return null;
+  const days = `${Math.abs(diff)} day${Math.abs(diff) === 1 ? "" : "s"}`;
+  return diff < 0 ? `${days} early` : `${days} late`;
 }
 
 /** "2 tbsp", "2.5 tbsp", "0.25 tbsp". */

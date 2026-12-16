@@ -144,8 +144,12 @@ export interface GrowPlanItem extends Watering {
   sowDate: string;
   /** True when sowDate is your own date rather than the planned one. */
   sowDateSet: boolean;
-  /** sowDate plus growDays. */
+  /** sowDate plus growDays: the optimal harvest day. */
   readyDate: string;
+  /** The day you want to harvest: your own date if set, otherwise readyDate. */
+  harvestDate: string;
+  /** True when harvestDate is your own date rather than the optimal one. */
+  harvestDateSet: boolean;
   status: GrowStatus;
   /** All pickings added up. */
   harvestedGrams: number;
@@ -170,6 +174,8 @@ export interface GrowItemUpdate {
   status?: GrowStatus;
   /** Your own sow date; null goes back to the planned one. */
   sowDate?: string | null;
+  /** Your own harvest date; null goes back to the optimal one. */
+  harvestDate?: string | null;
 }
 
 /** A batch of boxes packed on one day, e.g. 12 × "Mix box", and the trays it came from. */
