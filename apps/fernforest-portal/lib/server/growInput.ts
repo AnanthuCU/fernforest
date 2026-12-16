@@ -137,6 +137,12 @@ export function parseItemUpdate(body: Record<string, unknown>): GrowItemUpdate {
   if (body.sowDate !== undefined) {
     update.sowDate = body.sowDate === null || body.sowDate === "" ? null : date(body.sowDate, "Choose a valid sow date");
   }
+  if (body.harvestDate !== undefined) {
+    update.harvestDate =
+      body.harvestDate === null || body.harvestDate === ""
+        ? null
+        : date(body.harvestDate, "Choose a valid harvest date");
+  }
   return update;
 }
 

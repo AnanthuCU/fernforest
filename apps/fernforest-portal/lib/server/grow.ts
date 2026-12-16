@@ -38,6 +38,8 @@ const ITEM_COLUMNS = `
   COALESCE(i.sow_date, p.market_date - i.grow_days)::text AS "sowDate",
   (i.sow_date IS NOT NULL) AS "sowDateSet",
   (COALESCE(i.sow_date, p.market_date - i.grow_days) + i.grow_days)::text AS "readyDate",
+  COALESCE(i.harvest_date, COALESCE(i.sow_date, p.market_date - i.grow_days) + i.grow_days)::text AS "harvestDate",
+  (i.harvest_date IS NOT NULL) AS "harvestDateSet",
   i.status`;
 
 const ITEM_FROM = `
@@ -250,6 +252,7 @@ export async function updateItem(id: number, update: GrowItemUpdate): Promise<Gr
     trays: update.trays,
     status: update.status,
     sow_date: update.sowDate,
+    harvest_date: update.harvestDate,
   };
   const entries = Object.entries(columns).filter(([, value]) => value !== undefined);
   const sets = [...entries.map(([column], index) => `${column} = $${index + 2}`), "updated_at = NOW()"];

@@ -12,6 +12,7 @@ import {
   formatSeed,
   GROW_LIMITS,
   GROW_STATUSES,
+  harvestOffset,
   isIsoDate,
   relativeDay,
   STATUS_LABELS,
@@ -205,12 +206,13 @@ export function PlanCard({
 
       {/* Lines */}
       <div className="-mx-2 overflow-x-auto">
-        <table className="w-full min-w-[720px] text-sm">
+        <table className="w-full min-w-[840px] text-sm">
           <thead>
             <tr className="text-left text-xs uppercase tracking-wider text-gray-400">
               <th className="px-2 py-2 font-semibold">Crop</th>
               <th className="px-2 py-2 font-semibold">Trays</th>
-              <th className="px-2 py-2 font-semibold">Sown / ready</th>
+              <th className="px-2 py-2 font-semibold">Sow</th>
+              <th className="px-2 py-2 font-semibold">Harvest</th>
               <th className="px-2 py-2 font-semibold">Seed</th>
               <th className="px-2 py-2 font-semibold">Status</th>
               <th className="px-2 py-2 font-semibold">Harvested</th>
@@ -257,7 +259,7 @@ export function PlanCard({
                       }}
                     />
                     <span className="mt-0.5 flex items-center gap-1 text-xs text-gray-400">
-                      {relativeDay(item.sowDate, today)} · ready {formatDate(item.readyDate, currentYear)}
+                      {relativeDay(item.sowDate, today)}
                       {item.sowDateSet && (
                         <button
                           type="button"
@@ -269,6 +271,42 @@ export function PlanCard({
                         >
                           <RotateCcw className="h-3 w-3" />
                         </button>
+                      )}
+                    </span>
+                  </td>
+                  <td className="px-2 py-2 whitespace-nowrap">
+                    {/* Your harvest date comes first; the optimal one (sow + grow days) is the fallback. */}
+                    <DateCell
+                      label={`Harvest date of ${item.cropName}`}
+                      value={item.harvestDate}
+                      disabled={busy}
+                      className={cn("w-36", item.harvestDateSet && "border-amber-300 font-semibold")}
+                      onSave={async (harvestDate) => {
+                        await run(() => editPlanItem(item.id, { harvestDate }), "Could not change the harvest date");
+                      }}
+                    />
+                    <span className="mt-0.5 flex items-center gap-1 text-xs text-gray-400">
+                      {item.harvestDateSet ? (
+                        <>
+                          <span className={item.harvestDate < item.readyDate ? "text-amber-700" : undefined}>
+                            {harvestOffset(item.harvestDate, item.readyDate) ?? "on the optimal day"}
+                          </span>
+                          <span>· optimal {formatDate(item.readyDate, currentYear)}</span>
+                          <button
+                            type="button"
+                            title={`Back to the optimal date (${formatDate(item.readyDate, currentYear)})`}
+                            aria-label="Back to the optimal harvest date"
+                            disabled={busy}
+                            onClick={() =>
+                              run(() => editPlanItem(item.id, { harvestDate: null }), "Could not reset the harvest date")
+                            }
+                            className="rounded-full p-0.5 hover:bg-cream hover:text-forest"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                          </button>
+                        </>
+                      ) : (
+                        "optimal day"
                       )}
                     </span>
                   </td>
@@ -337,7 +375,7 @@ export function PlanCard({
                 </tr>
                 {open && (
                   <tr>
-                    <td colSpan={7} className="px-2 pb-3">
+                    <td colSpan={8} className="px-2 pb-3">
                       <HarvestPanel item={item} today={today} onChange={onChange} />
                     </td>
                   </tr>
@@ -347,7 +385,7 @@ export function PlanCard({
             })}
             {plan.items.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-2 py-4 text-gray-500">
+                <td colSpan={8} className="px-2 py-4 text-gray-500">
                   No crops in this plan yet.
                 </td>
               </tr>

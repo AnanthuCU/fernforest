@@ -254,6 +254,12 @@ try {
     UPDATE grow_plan_items SET yield_grams = NULL WHERE yield_grams IS NOT NULL;
   `);
 
+  // harvest_date: the day you want to harvest a line. It comes first in the
+  // calendar; when it's empty the optimal day (sow date + grow days) is used.
+  await client.query(`
+    ALTER TABLE grow_plan_items ADD COLUMN IF NOT EXISTS harvest_date DATE;
+  `);
+
   // Starting values for the shop's varieties (10x20" trays). Edit them in
   // admin to match your own setup; existing crops are never overwritten.
   await client.query(`
